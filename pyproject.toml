@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+[project]
+name="awar"
+version="0.0.1-alpha.0"
+description = ""
+requires-python= ">=3.11"
+readme = { file = "README.md", content-type = "text/markdown" }
+dependencies = [
+    "pandas>=3",
+    "python-mlb-statsapi>=1.1.0",
+    "pybaseball>2",
+    "sqlalchemy"
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3"]
+mysql = ["pymysql>=1.0.0", "cryptography"]
+mariadb = ["mariadb"]
