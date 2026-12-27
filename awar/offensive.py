@@ -2,6 +2,7 @@ import datetime
 import numpy as np
 import mlbstatsapi
 from functools import lru_cache
+import pybaseball
 from . import utils, statsapi_adapter, run_expectancy
 import pandas as pd
 import sqlalchemy as sa
@@ -220,6 +221,112 @@ class Offensive:
                 index=True,
                 index_label="year",
             )
+
+    def __wraa(
+        self,
+        player_id: int,
+        hitting: mlbstatsapi.models.stats.SimpleHittingSplit,
+        league_hitting: pd.DataFrame,
+        year: int,
+    ):
+        weights = self.__guts.woba(year)
+        return (
+            (
+                self.woba(player_id, year)
+                - self.__league_woba(league_hitting, weights) * weights["woba_scale"]
+            )
+            / weights["woba_scale"]
+            * hitting.plate_appearances
+        )
+
+    def wraa(self, player_id: int, year: int):
+        hitting = (
+            self.__mlb.get_player_stats(
+                player_id,
+                stats=["season"],
+                groups=["hitting"],
+                season=year,
+            )["hitting"]["season"]
+            .splits[0]
+            .stat
+        )
+        return self.__wraa(player_id, hitting, self.__guts.league_total_hitting(year), year)
+
+    def __league_nonpitcher_wrc(self, year: int, league_id: int) -> float:
+        """
+        League non-pitcher weighted runs created
+        :param year:
+        :param league_id:
+        :return:
+        """
+        league_np_hitting = self.__guts.league_non_pitcher_hitting(year, league_id)
+        woba_weights = self.__guts.woba(year)
+        ubb = league_np_hitting["base_on_balls"] - league_np_hitting["intentional_walks"]
+        woba = (
+            woba_weights["woba_scale"]
+            * (
+                woba_weights["walk"] * ubb
+                + woba_weights["hit_by_pitch"] * league_np_hitting["hit_by_pitch"]
+                + woba_weights["single"] * league_np_hitting["singles"]
+                + woba_weights["double"] * league_np_hitting["doubles"]
+                + woba_weights["triple"] * league_np_hitting["triples"]
+                + woba_weights["home_run"] * league_np_hitting["home_runs"]
+            )
+            / (
+                league_np_hitting["at_bats"]
+                + league_np_hitting["base_on_balls"]
+                - league_np_hitting["intentional_walks"]
+                + league_np_hitting["sac_flies"]
+                + league_np_hitting["hit_by_pitch"]
+            )
+        )
+        league_hitting = self.__guts.league_total_hitting(year)
+        woba_weights = self.__guts.woba(year)
+        scale = woba_weights["woba_scale"]
+        return (
+            woba - self.__league_woba(league_hitting, woba_weights) * scale
+        ) / scale + league_hitting["runs"] / league_hitting["plate_appearances"]
+
+    def hitting_runs(self, player_id: int, year: int):
+        stats = self.__mlb.get_player_stats(
+            player_id, stats=["season"], groups=["hitting"], season=year
+        )
+        hitting = stats["hitting"]["season"].splits[0].stat
+        team_id = stats["hitting"]["season"].splits[-1].team.id
+        team = self.__mlb.get_team(team_id)
+
+        league_hitting = self.__guts.league_total_hitting(year)
+        park_factors = self.__guts.park_factors(year)
+        lg_r_pa = league_hitting["runs"] / league_hitting["plate_appearances"]
+        wraa = self.__wraa(player_id, hitting, league_hitting, year)
+        return (
+            wraa
+            + (
+                lg_r_pa
+                - (
+                    park_factors[park_factors["Team"] == team.club_name]["Basic (5yr)"].iloc[0]
+                    / 100
+                    * lg_r_pa
+                )
+            )
+            * hitting.plate_appearances
+            + (
+                lg_r_pa
+                - self.__league_nonpitcher_wrc(year, team.league.id)
+            )
+            * hitting.plate_appearances
+        )
+
+    def baserunning_runs(self, player_id: int, year: int):
+        if year > 2015:
+            statcast_xbr = pybaseball.statcast_running.statcast_baserunning(year, 0)
+            return (
+                statcast_xbr[statcast_xbr["player_id"] == player_id]["runner_runs"].sum()
+                + self.wsb(player_id, year)
+                + self.rdp(player_id, year)
+            )
+        else:
+            return self.wsb(player_id, year) + self.rdp(player_id, year)  # TODO: Add UBR
 
 
 if __name__ == "__main__":
