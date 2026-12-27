@@ -245,3 +245,90 @@ class Guts:
         if df.empty:
             raise ValueError(f"No league park factors for the {year} season")
         return df
+
+    @lru_cache(maxsize=LRU_MAXSIZE)
+    def runs_per_win(self, year: int):
+        """
+        Runs per win as defined by
+        """
+        lg_total_pitch = self.league_total_pitching(year)
+        return 9 * (lg_total_pitch["runs"] / lg_total_pitch["innings_pitched"]) * 1.5 + 3
+
+    @lru_cache(maxsize=LRU_MAXSIZE)
+    def league_non_pitcher_hitting(self, year: int, league_id: int) -> pd.Series:
+        """
+        Get AL or NL non-pitcher hitting (2-way players are included)
+        :param year:
+        :param league_id:
+        :return:
+        """
+        splits = self.__mlb.get_stats(
+            stats=["season"],
+            groups=["hitting"],
+            season=year,
+            sportId=1,
+            leagueIds=league_id,
+            playerPool="ALL",
+            limit=5000,
+        )["hitting"]["season"].splits
+        cols = [
+            "plate_appearances",
+            "at_bats",
+            "hits",
+            "doubles",
+            "triples",
+            "home_runs",
+            "base_on_balls",
+            "intentional_walks",
+            "hit_by_pitch",
+            "sac_flies",
+        ]
+        total = (
+            pd.DataFrame(
+                [
+                    {c: getattr(s.stat, c) for c in cols}
+                    for s in splits
+                    if s.position.abbreviation != "P"
+                ]
+            )
+            .fillna(0)
+            .sum()
+        )
+        total["singles"] = total["hits"] - total["doubles"] - total["triples"] - total["home_runs"]
+        return total
+
+    @lru_cache(maxsize=LRU_MAXSIZE)
+    def woba(self, year: int) -> pd.Series:
+        query = sa.text('SELECT * FROM woba WHERE "year" = :year;')
+        df = pd.read_sql(
+            query,
+            params={"year": year},
+            con=self.__engine,
+            index_col="year",
+        )
+        if df.empty:
+            raise ValueError(f"No league park factors for the {year} season")
+        return df.iloc[0]
+
+    @lru_cache(maxsize=LRU_MAXSIZE)
+    def mlb_games(self, year):
+        """
+        get total number of regular season games completed in a given year
+        :param year:
+        :return:
+        """
+        schedule = self.__mlb.get_schedule(
+            start_date=f"{year}-01-01",
+            end_date=f"{year}-12-31",
+            sport_id=1,
+            gameTypes="R",
+        )
+        completed_game_pks = set()
+        for date in schedule.dates:
+            for game in date.games:
+                if (
+                    game.status.detailed_state == "Final"
+                    or game.status.detailed_state == "Completed Early"
+                ):
+                    completed_game_pks.add(game.game_pk)
+        return len(completed_game_pks)
